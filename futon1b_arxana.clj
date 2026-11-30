@@ -928,6 +928,10 @@
   (let [{:keys [type version limit at kind]} (query-coordinate request)
         field? (not= mode :type)
         range? (= mode :range)
+        after (:after request)
+        _ (when (and (some? after) (not (string? after)))
+            (throw (gates/layered-error 4 :arxana-invalid-after
+                                        {:category :invalid :after after})))
         _ (when (and field? (not (field-coordinate? (:field request))))
             (throw (gates/layered-error 4 :arxana-invalid-field {:category :invalid})))
         _ (when range? (range-bounds request))
@@ -942,27 +946,41 @@
                                   range? (conj '{:field/number number})
                                   (not range?) (conj '{:field/value p-value}))
                           :for-valid-time '(at p-at)})
-        conditions (when range?
-                     [(list 'where
-                            (list (if (get-in request [:lower :inclusive?]) '>= '>) 'number 'p-lower)
-                            (list (if (get-in request [:upper :inclusive?]) '<= '<) 'number 'p-upper))])
+        ;; Keyset paging: rows are ordered by rid, so `:after` is a strict
+        ;; lower bound on rid. The value is a query parameter, never spliced
+        ;; into query text.
+        where-after (when (some? after) (list 'where (list '> 'rid 'p-after)))
+        conditions (cond-> (when range?
+                             [(list 'where
+                                    (list (if (get-in request [:lower :inclusive?]) '>= '>) 'number 'p-lower)
+                                    (list (if (get-in request [:upper :inclusive?]) '<= '<) 'number 'p-upper))])
+                     where-after (conj where-after))
         start (if field? (apply list 'unify (concat [base projection] conditions)) base)
         ;; A numeric vector may match several rows: deduplicate before limit.
-        body (list '-> start '(aggregate rid data) '(order-by rid) '(limit p-limit))
+        body (apply list '->
+                    (concat [start]
+                            (when (and (not field?) where-after) [where-after])
+                            ['(aggregate rid data) '(order-by rid) '(limit p-limit)]))
         params (cond-> '[p-at p-limit]
                  typed? (into '[p-type p-version])
                  field? (into '[p-kind p-field])
                  (= mode :equal) (conj 'p-value)
-                 range? (into '[p-lower p-upper]))
+                 range? (into '[p-lower p-upper])
+                 (some? after) (conj 'p-after))
         args (cond-> [at (inc limit)]
                typed? (into [type version])
                field? (into [kind (:field request)])
                (= mode :equal) (conj (canonical-record-data (:value request)))
-               range? (into [(get-in request [:lower :value]) (get-in request [:upper :value])]))
+               range? (into [(get-in request [:lower :value]) (get-in request [:upper :value])])
+               (some? after) (conj after))
         rows (fxt/timed-q node (apply fxt/pq params body args))
-        after (source-sequence node)]
-    {:status :ok :watermark/after after :records (mapv #(edn/read-string (:data %)) (take limit rows))
-       :limit limit :truncated? (> (count rows) limit) :watermark source :valid-time (str at)}))
+        after-source (source-sequence node)
+        page (vec (take limit rows))
+        truncated? (> (count rows) limit)]
+    (cond-> {:status :ok :watermark/after after-source
+             :records (mapv #(edn/read-string (:data %)) page)
+             :limit limit :truncated? truncated? :watermark source :valid-time (str at)}
+      truncated? (assoc :next-after (:rid (last page))))))
 
 (defn records-by-type [node request]
   (query-records node (assoc request :record-kind :clusion) :type))

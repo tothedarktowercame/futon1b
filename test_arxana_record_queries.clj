@@ -121,6 +121,60 @@
                                  :upper {:value 20 :inclusive? true}}))))
         (finally (srv/stop-server! server) (.delete file))))))
 
+(deftest paging-after-cursor
+  ;; E-kimi-task-474: :after keyset paging for the records-by-* queries.
+  (with-open [node (xtn/start-node)]
+    (let [mk (fn [n] {:id (str "arxana:clusion:sha256:page-" n)
+                      :type-revision [:paging/probe 1] :endpoints []
+                      :asserted-content {:tag "shared" :n n}
+                      :event-time event})
+          rs (mapv mk (range 7))
+          ids (mapv :id rs)
+          page-ids (fn [pages] (mapv :id (mapcat :records pages)))]
+      (doseq [r rs] (put! node :clusion r))
+      ;; (a) records-by-type pages 3, 3, 1 with next-after cursors.
+      (let [q {:type-revision [:paging/probe 1] :limit 3 :valid-time at}
+            p1 (a/records-by-type node q)
+            p2 (a/records-by-type node (assoc q :after (:next-after p1)))
+            p3 (a/records-by-type node (assoc q :after (:next-after p2)))]
+        (is (:truncated? p1))
+        (is (:truncated? p2))
+        (is (not (:truncated? p3)))
+        (is (= (nth ids 2) (:next-after p1)))
+        (is (= (nth ids 5) (:next-after p2)))
+        (is (not (contains? p3 :next-after)))
+        (is (= [3 3 1] (mapv #(count (:records %)) [p1 p2 p3])))
+        (is (= ids (page-ids [p1 p2 p3]))))
+      ;; (b) records-by-field pages the same way on a shared field value.
+      (let [q {:type-revision [:paging/probe 1] :field :tag :value "shared"
+               :limit 3 :valid-time at}
+            p1 (a/records-by-field node q)
+            p2 (a/records-by-field node (assoc q :after (:next-after p1)))
+            p3 (a/records-by-field node (assoc q :after (:next-after p2)))]
+        (is (:truncated? p1))
+        (is (:truncated? p2))
+        (is (not (:truncated? p3)))
+        (is (= (nth ids 2) (:next-after p1)))
+        (is (= (nth ids 5) (:next-after p2)))
+        (is (not (contains? p3 :next-after)))
+        (is (= ids (page-ids [p1 p2 p3]))))
+      ;; (c) :after past the last id returns zero records, not an error.
+      (let [r (a/records-by-type node {:type-revision [:paging/probe 1] :valid-time at
+                                       :after (last ids)})]
+        (is (= :ok (:status r)))
+        (is (empty? (:records r)))
+        (is (not (:truncated? r))))
+      ;; (d) a non-string :after is refused with the layered invalid error.
+      (is (= :arxana-invalid-after
+             (try (a/records-by-type node {:type-revision [:paging/probe 1] :after 42})
+                  (catch clojure.lang.ExceptionInfo e
+                    (get-in (ex-data e) [:error :reason])))))
+      ;; (e) a request without :after is unchanged: one untruncated page.
+      (let [r (a/records-by-type node {:type-revision [:paging/probe 1] :valid-time at})]
+        (is (= rs (:records r)))
+        (is (not (:truncated? r)))
+        (is (not (contains? r :next-after)))))))
+
 (defn -main [& _]
   (let [r (run-tests 'test-arxana-record-queries)]
     (shutdown-agents)
