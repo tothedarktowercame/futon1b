@@ -868,7 +868,11 @@
 
 (def ^:private hx-audit-interval-ms (env-ms "FUTON1B_HX_AUDIT_MS" (* 6 60 60 1000)))
 (def ^:private hx-audit-budget-ms (env-ms "FUTON1B_HX_AUDIT_BUDGET_MS" (* 10 60 1000)))
-(def ^:private hx-audit-page 5000)
+;; A page costs one scan of the whole hyperedges table (~37 s on 12-04
+;; whether it returns 1 row or 16k), so throughput is set by the page size.
+;; At 5000 the tombstone leg fell 24 h behind on 12-04 (16,203 superseded
+;; versions of 2,683 ids in a day); 20000 clears a day of that in one scan.
+(def ^:private hx-audit-page 20000)
 (def ^:private hx-audit-page-timeout-s 300)
 
 (defonce ^:private !hx-last-audit-at (atom 0))
