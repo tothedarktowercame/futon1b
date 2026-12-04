@@ -679,9 +679,10 @@
                        (try (xt/execute-tx
                              node (mapv (fn [d] [:put-docs :entities d]) docs))
                             (catch Exception _ nil))
-                       (into {}
+                       (let [present (fxt/present-ids node :entities (map :xt/id docs))]
+                        (into {}
                              (keep (fn [d]
-                                     (when-not (fxt/present? node :entities (:xt/id d))
+                                     (when-not (contains? present (:xt/id d))
                                        (let [res (ingest/put-doc-with-rescue!
                                                   node :entities d !shape-log)]
                                          (if (fxt/present? node :entities (:xt/id d))
@@ -690,7 +691,7 @@
                                                    0 :postcommit-missing-entities
                                                    {:xt/id (:xt/id d)
                                                     :table :entities})))))))
-                             docs)))
+                             docs))))
                     rescued-ids (set (keys rescue))
                     rescued-docs (into {}
                                        (map (juxt :xt/id identity))

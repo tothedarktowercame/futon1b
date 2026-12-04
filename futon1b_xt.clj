@@ -275,3 +275,25 @@
                         (list '-> (list 'from table '[xt/id])
                               '(where (= xt/id p-id)))
                         id))))
+
+(defn present-ids
+  "The subset of IDS present in TABLE, by the cheaper of per-id `present?`
+   and chunked `SELECT _id … WHERE _id IN (…)` (crossover as in
+   `equality-hydrate-max-ids`). Written for batch read-back (2026-12-04):
+   entities/batch checked each of 150 docs with its own `present?`, ~2.1 s
+   each under load, so one batch spent ~5 min reading back while one IN
+   read of the same 150 ids took 47 s."
+  [node table ids]
+  (let [ids (vec (distinct ids))]
+    (if (<= (count ids) equality-hydrate-max-ids)
+      (into #{} (filter #(present? node table %)) ids)
+      (into #{}
+            (comp (mapcat (fn [chunk]
+                            (timed-q node
+                                     (into [(str "SELECT _id FROM " (name table)
+                                                 " WHERE _id IN ("
+                                                 (str/join ", " (repeat (count chunk) "?"))
+                                                 ")")]
+                                           chunk))))
+                  (map :xt/id))
+            (partition-all hydrate-chunk-size ids)))))
