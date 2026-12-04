@@ -276,6 +276,8 @@
                               '(where (= xt/id p-id)))
                         id))))
 
+(def present-ids-scan-timeout-s 300)
+
 (defn present-ids
   "The subset of IDS present in TABLE, by the cheaper of per-id `present?`
    and chunked `SELECT _id … WHERE _id IN (…)` (crossover as in
@@ -288,12 +290,21 @@
     (if (<= (count ids) equality-hydrate-max-ids)
       (into #{} (filter #(present? node table %)) ids)
       (into #{}
-            (comp (mapcat (fn [chunk]
-                            (timed-q node
-                                     (into [(str "SELECT _id FROM " (name table)
-                                                 " WHERE _id IN ("
-                                                 (str/join ", " (repeat (count chunk) "?"))
-                                                 ")")]
-                                           chunk))))
-                  (map :xt/id))
+            (mapcat (fn [chunk]
+                      ;; The IN read is a table scan: 47 s for 150 ids under
+                      ;; load on 12-04, and one went past the 60 s default
+                      ;; deadline, failing a batch whose write had committed.
+                      ;; Allow present-ids-scan-timeout-s; if it still fails,
+                      ;; check that chunk id by id rather than fail the batch.
+                      (try
+                        (map :xt/id
+                             (timed-q node
+                                      (into [(str "SELECT _id FROM " (name table)
+                                                  " WHERE _id IN ("
+                                                  (str/join ", " (repeat (count chunk) "?"))
+                                                  ")")]
+                                            chunk)
+                                      present-ids-scan-timeout-s))
+                        (catch Exception _
+                          (filter #(present? node table %) chunk)))))
             (partition-all hydrate-chunk-size ids)))))

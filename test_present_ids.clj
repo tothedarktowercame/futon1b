@@ -29,5 +29,9 @@
                                        (mapv #(str "ent:absent:" %) (range 60)))))
       (check! "the IN branch was exercised (more ids than the crossover)"
               (> (count ids) fxt/equality-hydrate-max-ids))
+      (check! "IN read fails (deadline) -> per-id fallback, still only the stored ones"
+              (= stored
+                 (with-redefs [fxt/timed-q (fn [& _] (throw (ex-info "query cancelled during execution" {})))]
+                   (fxt/present-ids node :entities ids))))
       (println "PRESENT IDS: ALL PASS")))
   (shutdown-agents))
