@@ -34,6 +34,10 @@ STATE = STATE_DIR / "state.json"
 LOG = STATE_DIR / "runs.tsv"
 EMACS_SOCKET = os.environ.get("FUTON1B_HEALTH_EMACS_SOCKET", "server")
 REWARN_S = 3600
+AUDIT_LAG_S = 12 * 3600
+# Per-condition re-warn interval where hourly is too often: the audit runs
+# every 6 h, so nothing about it can change faster than that.
+REWARN_BY_KEY = {"hx-audit-behind": 6 * 3600}
 NOTE = "Record: futon1b holes/E-xtdb-plan-cache-heap.md; rules: futon1b README."
 
 # Read-only probe. Never call /health?deep=true (it can OOM a full heap).
@@ -56,7 +60,14 @@ PROBE = r"""
    :dirty (when ds (futon1b-hxindex/dirty-count ds))
    :hook-failures (or (:hook-failures st) 0)
    :audit-caught-up (get-in st [:last-catch-up :caught-up?])
-   :audit-at (get-in st [:last-catch-up :at])})
+   :audit-at (get-in st [:last-catch-up :at])
+   :audit-lag-s (when ds
+                  (let [mg (fn [k] (#'futon1b-hxindex/meta-get ds k))
+                        age (fn [ts] (when ts
+                                       (quot (- (System/currentTimeMillis)
+                                                (.toEpochMilli (.toInstant (java.time.ZonedDateTime/parse ts)))) 1000)))]
+                    (some->> [(age (mg "checkpoint-ts")) (age (mg "tomb-checkpoint-ts"))]
+                             (remove nil?) seq (apply max))))})
 """
 
 
@@ -106,7 +117,7 @@ def collect():
     rc, out = sh([str(EVAL), PROBE], 45)
     s["eval_ok"] = rc == 0 and ":ok true" in out
     for k in ("mcache-used", "mcache-limit", "plans", "permits", "reads-usable", "dirty", "hook-failures",
-              "audit-caught-up", "audit-at"):
+              "audit-caught-up", "audit-at", "audit-lag-s"):
         s[k] = edn_field(out, k) if s["eval_ok"] else None
     return s
 
@@ -172,10 +183,17 @@ def conditions(s, prev):
         out.append(("hx-unjournaled", ":error", 1,
                     f"{s['hook-failures']} hyperedge index failure(s) could not even be journaled "
                     "(the sidecar SQLite file failing?). Index reads stay off until an audit completes."))
-    if s.get("audit-caught-up") is False:
-        out.append(("hx-audit-behind", ":warning", 3,
-                    f"the hyperedge history audit (last run {s.get('audit-at')}) did not reach the "
-                    "present within its budget; on 11-13 this grew until no run could finish."))
+    # One audit that runs out of budget after a burst of writes is normal and
+    # the next one (6 h later) clears it; warning on that alone nagged for 6 h
+    # (12-04). What went wrong on 11-13 was the checkpoints falling further
+    # and further behind, so warn on their age: older than two audit
+    # intervals means at least one audit since has not closed the gap.
+    lag = s.get("audit-lag-s")
+    if s.get("audit-caught-up") is False and isinstance(lag, int) and lag > AUDIT_LAG_S:
+        out.append(("hx-audit-behind", ":warning", 1,
+                    f"the hyperedge history audit is {lag / 3600:.0f} h behind (last run "
+                    f"{s.get('audit-at')}, budget spent); on 11-13 this grew until no run could finish. "
+                    "Check what is rewriting hyperedges."))
     if s.get("permits") == 0:
         out.append(("permits", ":warning", 2,
                     "futon1b has no free query permits: requests are queueing behind long reads."))
@@ -212,7 +230,7 @@ def main():
     for key, level, required, msg in conditions(s, prev):
         c = conds_state.get(key, {"streak": 0, "warned_at": None})
         c["streak"] += 1
-        if c["streak"] >= required and (c["warned_at"] is None or now - c["warned_at"] >= REWARN_S):
+        if c["streak"] >= required and (c["warned_at"] is None or now - c["warned_at"] >= REWARN_BY_KEY.get(key, REWARN_S)):
             if send(level, f"futon1b: {msg} {NOTE}", dry):
                 c["warned_at"] = now
         active[key] = c
