@@ -1017,7 +1017,10 @@
    New evidence families are excluded until deliberately added here."
   [{:kind :chat-turn
     :required-tags [:chat :turn]
-    :comment "Operator user turns, assistant replies, and parked-resume harness dispatches."}
+    :comment "Legacy operator user turns, assistant replies, and parked-resume harness dispatches."}
+   {:kind :repl-chat-turn
+    :required-tags [:repl :turn]
+    :comment "Current Emacs REPL user and assistant chat turns."}
    {:kind :turn-commit
     :required-tags [:turn-commits]
     :comment "An agent's commit announcement is a participant act."}

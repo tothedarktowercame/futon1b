@@ -83,6 +83,14 @@
           :evidence/type :coordination :evidence/author "claude-8"
           :evidence/at "2026-07-31T01:01:00Z" :evidence/tags [:chat :turn]
           :evidence/body "scopephrase assistant reply"}
+         {:xt/id "scope-repl-operator" :evidence/id "scope-repl-operator"
+          :evidence/type :coordination :evidence/author "joe"
+          :evidence/at "2026-07-31T01:01:30Z" :evidence/tags [:codex :repl :turn :user]
+          :evidence/body "scopephrase current repl operator turn"}
+         {:xt/id "scope-repl-assistant" :evidence/id "scope-repl-assistant"
+          :evidence/type :coordination :evidence/author "codex-2"
+          :evidence/at "2026-07-31T01:01:31Z" :evidence/tags [:codex :repl :turn :assistant]
+          :evidence/body "scopephrase current repl assistant reply"}
          {:xt/id "scope-commit" :evidence/id "scope-commit"
           :evidence/type :coordination :evidence/author "claude-8"
           :evidence/at "2026-07-31T01:02:00Z" :evidence/tags [:turn-commits]
@@ -143,7 +151,7 @@
       (let [{:keys [df indexed]} (text/document-frequencies ["common" "missing"])]
         (check! "df reports index-only per-term document frequencies"
                 (= {"common" 48 "missing" 0} df))
-        (check! "df reports total indexed rows" (= 56 indexed)))
+        (check! "df reports total indexed rows" (= 58 indexed)))
       (let [first-page (text/search node {:q "common" :limit 3 :hydrate false :scope :all})
             second-page (text/search node {:q "common" :limit 2 :offset 1
                                            :hydrate false :scope :all})]
@@ -185,12 +193,13 @@
             (check! "HTTP offset cap is enforced"
                     (= 400 (:status bad-offset))))
           (let [q (URLEncoder/encode "scopephrase" "UTF-8")
-                acts (get-edn (str base "?q=" q "&limit=3"))
+                acts (get-edn (str base "?q=" q "&limit=5"))
                 all (get-edn (str base "?q=" q "&limit=20&scope=all"))
                 act-ids (set (get-in acts [:body :ids]))
                 all-ids (set (get-in all [:body :ids]))]
             (check! "default acts scope returns exactly participant acts before limit"
-                    (= #{"scope-operator" "scope-assistant" "scope-commit"}
+                    (= #{"scope-operator" "scope-assistant" "scope-repl-operator"
+                         "scope-repl-assistant" "scope-commit"}
                        act-ids))
             (check! "scope=all retains today's unfiltered behaviour"
                     (= (set (map :evidence/id scope-docs)) all-ids))
@@ -203,8 +212,9 @@
             ;; The running server's route predates the scope parameter and
             ;; calls search without one; that must still mean acts.
             (check! "search with no :scope returns acts only"
-                    (= #{"scope-operator" "scope-assistant" "scope-commit"}
-                       (set (:ids (text/search node {:q "scopephrase" :limit 3})))))
+                    (= #{"scope-operator" "scope-assistant" "scope-repl-operator"
+                         "scope-repl-assistant" "scope-commit"}
+                       (set (:ids (text/search node {:q "scopephrase" :limit 5})))))
             (check! "memory search asks for every family"
                     (re-find #":scope :all" (slurp "zai_memory_1b.clj"))))
           (let [{:keys [exit out err]}
