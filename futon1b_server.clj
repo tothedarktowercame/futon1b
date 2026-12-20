@@ -1098,6 +1098,19 @@
       (respond! ex 200 res))
     (respond! ex 405 (pr-str {:ok false :error "POST only"}))))
 
+(defn- attestation-after [payload]
+  (when (contains? payload :after)
+    (let [after (:after payload)]
+      (when-not (and (vector? after) (= 2 (count after))
+                     (string? (first after))
+                     (<= (count (first after)) 1024)
+                     (string? (second after)) (not (str/blank? (second after)))
+                     (<= (count (second after)) 1024))
+        (throw (gates/layered-error 4 :invalid-attestation-cursor
+                                    {:expected "[event-time-string nonblank-attestation-id-string], each at most 1024 characters"
+                                     :got after})))
+      after)))
+
 (defn- arxana-query-route [^HttpExchange ex]
   (if (= "POST" (.getRequestMethod ex))
     (let [payload (parse-payload ex)
@@ -1122,7 +1135,8 @@
                     :attestations (arxana-index/attestations idx @!node
                                                             (or (:subject-id payload)
                                                                 (:subject-clusion-id payload))
-                                                            (or (:limit payload) 50))
+                                                            (or (:limit payload) 50)
+                                                            (attestation-after payload))
                     :assessments (arxana-index/assessments idx @!node
                                                           (:subject-id payload)
                                                           (or (:limit payload) 50))

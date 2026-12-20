@@ -203,19 +203,31 @@
          :total total :truncated? (> total limit)
          :edge-ids (mapv :edge_id (jdbc/execute! ds (into [sql] (conj args limit)) unqualified))}))))
 
-(defn attestations [{:keys [ds] :as index} node subject-id limit]
-  (let [source (current-watermark node) cached (or (index-watermark index) 0)
-        limit (min 200 (max 1 limit))]
-    (if (not= source cached)
-      {:status :stale-index :source/watermark source :index/watermark cached}
-      (let [total (:n (first (jdbc/execute! ds
-                           ["SELECT COUNT(*) AS n FROM arxana_att WHERE subject_id=?" subject-id]
-                           unqualified)))]
-        {:status :ok :watermark cached :limit limit :total total :truncated? (> total limit)
-         :attestation-ids (mapv :att_id
-                               (jdbc/execute! ds
-                                ["SELECT att_id FROM arxana_att WHERE subject_id=? ORDER BY event_time DESC,att_id DESC LIMIT ?"
-                                 subject-id limit] unqualified))}))))
+(defn attestations
+  ([index node subject-id limit]
+   (attestations index node subject-id limit nil))
+  ([{:keys [ds] :as index} node subject-id limit after]
+   (let [source (current-watermark node) cached (or (index-watermark index) 0)
+         limit (long (min 200 (max 1 limit)))]
+     (if (not= source cached)
+       {:status :stale-index :source/watermark source :index/watermark cached}
+       (let [total (:n (first (jdbc/execute! ds
+                              ["SELECT COUNT(*) AS n FROM arxana_att WHERE subject_id=?" subject-id]
+                              unqualified)))
+             [sql args] (if after
+                          ["SELECT event_time,att_id FROM arxana_att WHERE subject_id=? AND (event_time < ? OR (event_time = ? AND att_id < ?)) ORDER BY event_time DESC,att_id DESC LIMIT ?"
+                           [subject-id (first after) (first after) (second after) (inc limit)]]
+                          ["SELECT event_time,att_id FROM arxana_att WHERE subject_id=? ORDER BY event_time DESC,att_id DESC LIMIT ?"
+                           [subject-id (inc limit)]])
+             fetched (jdbc/execute! ds (into [sql] args) unqualified)
+             more? (> (count fetched) limit)
+             rows (vec (take limit fetched))
+             last-row (peek rows)]
+         {:status :ok :watermark cached :limit limit :total total
+          :truncated? (> total limit)
+          :attestation-ids (mapv :att_id rows)
+          :next-after (when (and more? last-row)
+                        [(:event_time last-row) (:att_id last-row)])})))))
 
 (defn catalogue-query
   "Catalogue reads come from XTQL over the authoritative tables, not from the
