@@ -930,10 +930,14 @@ field-query absence does not establish absence in historical asserted content.**
 Type queries do not require the new field relation. No external annotated objects
 are projected. No live backfill is part of this change.
 
-The existing `:attestations` response now also includes `:total` and
-`:truncated?`. Existing IDs/order/limit/watermark are preserved (default 50,
-maximum 200, newest event-time and ID first). No cursor is added. Callers must
-refuse incomplete histories rather than treat a truncated list as complete.
+The `:attestations` response includes `:total`, `:truncated?`, and
+`:next-after`. Existing IDs/order/limit/watermark are preserved (default 50,
+maximum 200, newest event-time and ID first). When `:next-after` is non-nil,
+pass its `[event-time attestation-id]` value as request `:after`; the next page
+contains rows strictly later in that order. The final page has nil
+`:next-after`. A malformed cursor is a typed HTTP 400
+`:invalid-attestation-cursor`. The watermark and total let callers refuse a
+history that changed while pages were read rather than accept a short read.
 
 ### Reserved-record fields, ranges and census
 
