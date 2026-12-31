@@ -1,7 +1,7 @@
 # Mission: M-notes-into-memory — ~/notes into memory that FUTON can share
 
 **Date:** 2026-11-13
-**Status:** HEAD (operator anchor and findings recorded; IDENTIFY not started)
+**Status:** OPEN — HEAD (operator anchor and findings recorded; IDENTIFY not started)
 **Owner:** claude-9 with Joe
 **Home:** futon1b/holes/ (minus40's store is futon1b since 2026-11-12; a futon1c refactor is a
 possibility, below)

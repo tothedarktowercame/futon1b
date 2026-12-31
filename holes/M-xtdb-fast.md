@@ -1,6 +1,6 @@
 # M-xtdb-fast: make XTQL fast enough to browse the GCC
 
-**Status:** STUB — IDENTIFY, to follow on from futon3c M-repl-circus (Joe,
+**Status:** OPEN — STUB — IDENTIFY, to follow on from futon3c M-repl-circus (Joe,
 2026-11-12). Opened by claude-13 to hold the idea and the day's
 measurements; no work scheduled yet.
 
